@@ -10,6 +10,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; }
 button, input, textarea, select { font: inherit; }
 a { color: var(--accent); text-underline-offset: 3px; }
@@ -66,8 +67,8 @@ input::placeholder, textarea::placeholder { color: #667a71; }
 .attempts { background: #f0f6f1; border-radius: 8px; padding: 10px 12px; }
 .attempts h4 { font-size: 0.82rem; margin-bottom: 3px; }
 .ticket-message:empty, #form-message:empty { display: none; }
-.ticket-recommendation { border-top: 1px solid var(--line); padding-top: 10px; }
-.ticket-recommendation summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: 0.87rem; font-weight: 650; }
+.ticket-recommendation, .ticket-analysis { border-top: 1px solid var(--line); padding-top: 10px; }
+.ticket summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: 0.87rem; font-weight: 650; }
 .recommendation-body { margin-top: 10px; }
 .recommendation-attempted { color: var(--muted); font-size: 0.84rem; line-height: 1.6; }
 .recommendation-message:not(:empty) { margin-top: 6px; }
@@ -75,6 +76,28 @@ input::placeholder, textarea::placeholder { color: #667a71; }
 .recommendation-step h4 { font-size: 0.95rem; }
 .recommendation-step p { margin: 6px 0; font-size: 0.875rem; line-height: 1.65; }
 .recommendation-step a { font-size: 0.82rem; }
+
+.analysis-body { display: grid; gap: 10px; margin-top: 10px; }
+.analysis-body .message:empty { display: none; }
+.analysis-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.analysis-review fieldset,
+.analysis-confirmed { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.analysis-review fieldset { display: grid; gap: 8px; }
+.analysis-review legend, .analysis-confirmed h4 { font-size: 0.9rem; font-weight: 680; }
+.analysis-review label { display: grid; gap: 4px; margin: 0; }
+.analysis-review label span { margin-left: 0; }
+.analysis-review select {
+  width: 100%; padding: 7px 9px; color: inherit;
+  border: 1px solid #c5d3cb; border-radius: 8px; background: #fcfdfa;
+}
+.analysis-review textarea { font-size: 0.9rem; }
+.analysis-review .primary { padding: 8px 12px; font-size: 0.875rem; }
+.analysis-confirmed { background: #f0f6f1; }
+.analysis-confirmed .analysis-source { margin-top: 4px; }
+.analysis-confirmed dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 10px 0 0; font-size: 0.875rem; line-height: 1.55; }
+.analysis-confirmed dt { color: var(--muted); font-weight: 650; }
+.analysis-confirmed dd { margin: 0; white-space: pre-wrap; }
+.analysis-confirmed ul { margin: 0; padding-left: 1rem; }
 
 @media (max-width: 740px) {
   .workspace { grid-template-columns: 1fr; }

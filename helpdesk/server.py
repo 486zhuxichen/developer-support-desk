@@ -1,16 +1,22 @@
 import argparse
 import json
 import logging
+import os
 import re
 import sqlite3
 from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import perf_counter
 
 if __package__:
+    from .analysis import CATEGORIES, AnalysisUnavailable, DeepSeekAnalyzer, DemoAnalyzer, validate_analysis
+    from .analysis_store import StaleDraft, confirm_draft, initialize_analysis, read_analysis, save_draft
     from .triage import suggest_next_step
 else:
+    from analysis import CATEGORIES, AnalysisUnavailable, DeepSeekAnalyzer, DemoAnalyzer, validate_analysis
+    from analysis_store import StaleDraft, confirm_draft, initialize_analysis, read_analysis, save_draft
     from triage import suggest_next_step
 
 
@@ -24,6 +30,8 @@ STATUSES = ("open", "in_progress", "resolved")
 FIELD_LIMITS = {"title": 120, "description": 2000, "attempts": 1500}
 TICKET_PATH = re.compile(r"/api/tickets/([1-9][0-9]{0,18})")
 RECOMMENDATION_PATH = re.compile(TICKET_PATH.pattern + r"/recommendation")
+ANALYSIS_PATH = re.compile(TICKET_PATH.pattern + r"/analysis")
+GENERATE_PATH = re.compile(TICKET_PATH.pattern + r"/analyze")
 MAX_TICKET_ID = 2**63 - 1
 LOGGER = logging.getLogger("helpdesk")
 
@@ -40,6 +48,7 @@ def initialize(database):
                     CHECK (status IN ('open', 'in_progress', 'resolved'))
             )
         """)
+        initialize_analysis(db)
 
 
 class TicketHandler(BaseHTTPRequestHandler):
@@ -58,6 +67,7 @@ class TicketHandler(BaseHTTPRequestHandler):
     def connect_database(self):
         db = sqlite3.connect(f"{self.server.database.as_uri()}?mode=rw", uri=True)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
         return db
 
     def send_content(self, status, body, content_type):
@@ -107,6 +117,8 @@ class TicketHandler(BaseHTTPRequestHandler):
             self.read_database(path)
         elif match := RECOMMENDATION_PATH.fullmatch(path):
             self.read_recommendation(int(match[1]))
+        elif match := ANALYSIS_PATH.fullmatch(path):
+            self.read_ticket_analysis(int(match[1]))
         else:
             self.fail(HTTPStatus.NOT_FOUND, "找不到这个地址。")
 
@@ -115,6 +127,7 @@ class TicketHandler(BaseHTTPRequestHandler):
             with closing(self.connect_database()) as db:
                 if path == "/readyz":
                     db.execute("SELECT id FROM tickets LIMIT 1").fetchone()
+                    db.execute("SELECT ticket_id FROM ticket_analyses LIMIT 1").fetchone()
                     result = {"status": "ready"}
                 else:
                     rows = db.execute("SELECT * FROM tickets ORDER BY id DESC").fetchall()
@@ -124,30 +137,113 @@ class TicketHandler(BaseHTTPRequestHandler):
             return
         self.send_json(HTTPStatus.OK, result)
 
+    def find_ticket(self, ticket_id):
+        if ticket_id > MAX_TICKET_ID:
+            raise LookupError("找不到这张工单。")
+        with closing(self.connect_database()) as db:
+            ticket = db.execute(
+                "SELECT title, description, attempts FROM tickets WHERE id = ?",
+                (ticket_id,),
+            ).fetchone()
+        if ticket is None:
+            raise LookupError("找不到这张工单。")
+        return dict(ticket)
+
     def read_recommendation(self, ticket_id):
+        try:
+            ticket = self.find_ticket(ticket_id)
+        except sqlite3.Error:
+            self.database_unavailable()
+            return
+        except LookupError as error:
+            self.fail(HTTPStatus.NOT_FOUND, str(error))
+            return
+        self.send_json(HTTPStatus.OK, suggest_next_step(**ticket))
+
+    def read_ticket_analysis(self, ticket_id):
         if ticket_id > MAX_TICKET_ID:
             self.fail(HTTPStatus.NOT_FOUND, "找不到这张工单。")
             return
         try:
             with closing(self.connect_database()) as db:
-                ticket = db.execute(
-                    "SELECT title, description, attempts FROM tickets WHERE id = ?",
-                    (ticket_id,),
-                ).fetchone()
+                state = read_analysis(db, ticket_id)
         except sqlite3.Error:
             self.database_unavailable()
             return
-        if ticket is None:
+        except LookupError as error:
+            self.fail(HTTPStatus.NOT_FOUND, str(error))
+            return
+        self.send_json(HTTPStatus.OK, {**state, "mode": self.server.analyzer.mode, "categories": CATEGORIES})
+
+    def generate_ticket_analysis(self, ticket_id):
+        if self.read_json() is None:
+            return
+        analyzer = self.server.analyzer
+        start = perf_counter()
+        try:
+            ticket = self.find_ticket(ticket_id)
+            # The model call leaves SQLite unlocked for other ticket requests.
+            analysis = analyzer.generate(ticket)
+            with closing(self.connect_database()) as db, db:
+                draft = save_draft(db, ticket_id, analysis, analyzer)
+        except LookupError as error:
+            self.fail(HTTPStatus.NOT_FOUND, str(error))
+            return
+        except AnalysisUnavailable as error:
+            LOGGER.warning(
+                "analysis_failed ticket=%d provider=%s status=%d upstream_status=%s",
+                ticket_id, analyzer.mode, error.status, error.upstream_status or "-",
+            )
+            self.fail(error.status, str(error))
+            return
+        except sqlite3.Error:
+            self.database_unavailable()
+            return
+        LOGGER.info("analysis_generated ticket=%d provider=%s elapsed_ms=%.0f",
+                    ticket_id, analyzer.mode, (perf_counter() - start) * 1000)
+        self.send_json(HTTPStatus.CREATED, {"draft": draft})
+
+    def do_PUT(self):
+        match = ANALYSIS_PATH.fullmatch(self.path.partition("?")[0])
+        if match is None or int(match[1]) > MAX_TICKET_ID:
             self.fail(HTTPStatus.NOT_FOUND, "找不到这张工单。")
             return
-        self.send_json(HTTPStatus.OK, suggest_next_step(**dict(ticket)))
+        data = self.read_json()
+        if data is None:
+            return
+        draft_id = data.get("draft_id")
+        if not isinstance(draft_id, str) or not re.fullmatch(r"[0-9a-f]{32}", draft_id):
+            self.fail(HTTPStatus.BAD_REQUEST, "请先生成分析草稿。")
+            return
+        ticket_id = int(match[1])
+        try:
+            analysis = validate_analysis(data.get("analysis"))
+            with closing(self.connect_database()) as db, db:
+                confirmed = confirm_draft(db, ticket_id, draft_id, analysis)
+        except StaleDraft as error:
+            self.fail(HTTPStatus.CONFLICT, str(error))
+            return
+        except ValueError as error:
+            self.fail(HTTPStatus.BAD_REQUEST, str(error))
+            return
+        except LookupError as error:
+            self.fail(HTTPStatus.NOT_FOUND, str(error))
+            return
+        except sqlite3.Error:
+            self.database_unavailable()
+            return
+        self.send_json(HTTPStatus.OK, {"confirmed": confirmed})
 
     def database_unavailable(self):
         LOGGER.exception("SQLite operation failed")
         self.fail(HTTPStatus.SERVICE_UNAVAILABLE, "工单数据库暂时无法访问。")
 
     def do_POST(self):
-        if self.path.partition("?")[0] != "/api/tickets":
+        path = self.path.partition("?")[0]
+        if match := GENERATE_PATH.fullmatch(path):
+            self.generate_ticket_analysis(int(match[1]))
+            return
+        if path != "/api/tickets":
             self.fail(HTTPStatus.NOT_FOUND, "找不到这个地址。")
             return
         data = self.read_json()
@@ -208,10 +304,10 @@ class TicketHandler(BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         path = getattr(self, "path", "").partition("?")[0]
+        ticket_routes = (TICKET_PATH, RECOMMENDATION_PATH, ANALYSIS_PATH, GENERATE_PATH)
         if (
             path not in (*ASSETS, "/healthz", "/readyz", "/api/tickets")
-            and not TICKET_PATH.fullmatch(path)
-            and not RECOMMENDATION_PATH.fullmatch(path)
+            and not any(route.fullmatch(path) for route in ticket_routes)
         ):
             path = "[unknown route]"
         LOGGER.info("%s %s %s", self.command, path, code)
@@ -221,13 +317,23 @@ def main():
     parser = argparse.ArgumentParser(description="在本机运行技术支持工单台")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--database", type=Path, default=ROOT / "tickets.sqlite3")
+    parser.add_argument("--ai", choices=("demo", "deepseek"), default="demo", help="工单分析模式")
     args = parser.parse_args()
+    if args.ai == "deepseek":
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not re.fullmatch(r"[!-~]+", api_key):
+            parser.error("请在环境变量 DEEPSEEK_API_KEY 中设置有效的 DeepSeek API Key。")
+        analyzer = DeepSeekAnalyzer(api_key)
+    else:
+        analyzer = DemoAnalyzer()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     database = args.database.resolve()
     with ThreadingHTTPServer(("127.0.0.1", args.port), TicketHandler) as server:
         initialize(database)
         server.database = database
+        server.analyzer = analyzer
         LOGGER.info("工单台 http://127.0.0.1:%d | 数据库 %s", server.server_port, database)
+        LOGGER.info("工单分析模式 %s", analyzer.mode)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

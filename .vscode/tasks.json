@@ -21,6 +21,18 @@
         "kind": "build",
         "isDefault": true
       }
+    },
+    {
+      "label": "启动技术支持工单台（DeepSeek）",
+      "type": "process",
+      "command": "python",
+      "args": ["-X", "utf8", "-u", "${workspaceFolder}/helpdesk/server.py", "--ai", "deepseek"],
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "clear": true
+      },
+      "problemMatcher": []
     }
   ]
 }

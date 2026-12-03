@@ -85,9 +85,13 @@ def normalize(text):
     return unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
 
 
+def is_terminal_startup(symptoms):
+    return all(pattern.search(symptoms) for pattern in (EDITOR, TERMINAL, STARTUP_FAILURE))
+
+
 def suggest_next_step(title, description, attempts):
     symptoms = normalize(f"{title} {description}")
-    if not (EDITOR.search(symptoms) and TERMINAL.search(symptoms) and STARTUP_FAILURE.search(symptoms)):
+    if not is_terminal_startup(symptoms):
         return {
             "attempted": [],
             "next_step": None,

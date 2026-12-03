@@ -68,6 +68,115 @@ function attachRecommendation(item, ticketId) {
   });
 }
 
+function analysisSource(record) {
+  return record.provider === "deepseek"
+    ? `DeepSeek ${record.model} · 提示词 ${record.prompt_version}`
+    : "本地离线演示";
+}
+
+function attachAnalysis(item, ticketId) {
+  const details = item.querySelector(".ticket-analysis");
+  const generate = details.querySelector(".analysis-generate");
+  const message = details.querySelector(".analysis-message");
+  const review = details.querySelector(".analysis-review");
+  const fieldset = review.querySelector("fieldset");
+  const { category, summary, missing_info: missingInfo } = review.elements;
+  const confirmed = details.querySelector(".analysis-confirmed");
+  const route = `/api/tickets/${ticketId}`;
+  let categories = null;
+  let draft = null;
+  let busy = false;
+
+  function setBusy(value) {
+    busy = value;
+    generate.disabled = busy || !categories;
+    fieldset.disabled = busy;
+  }
+
+  function showDraft(record) {
+    draft = record;
+    review.hidden = !record;
+    if (!record) return;
+    category.value = record.analysis.category;
+    summary.value = record.analysis.summary;
+    missingInfo.value = record.analysis.missing_info.join("\n");
+    review.querySelector(".analysis-source").textContent = analysisSource(record);
+  }
+
+  function showConfirmed(record) {
+    confirmed.hidden = !record;
+    if (!record) return;
+    const analysis = record.analysis;
+    confirmed.querySelector(".analysis-source").textContent = analysisSource(record);
+    confirmed.querySelector(".confirmed-category").textContent = categories[analysis.category];
+    confirmed.querySelector(".confirmed-summary").textContent = analysis.summary;
+    const questions = analysis.missing_info.length ? analysis.missing_info : ["暂无待补信息"];
+    confirmed.querySelector(".confirmed-questions").replaceChildren(...questions.map(question => {
+      const li = document.createElement("li");
+      li.textContent = question;
+      return li;
+    }));
+  }
+
+  details.addEventListener("toggle", async () => {
+    if (!details.open || busy || categories) return;
+    setBusy(true);
+    showMessage(message, "正在读取分析记录…");
+    try {
+      const state = await request(`${route}/analysis`);
+      categories = state.categories;
+      category.replaceChildren(...Object.entries(categories).map(([key, label]) => new Option(label, key)));
+      details.querySelector(".analysis-mode").textContent = state.mode === "deepseek"
+        ? "点击生成将把这张工单的标题、故障现象和已尝试的操作发送给 DeepSeek。"
+        : "离线演示 · 使用本地示例分析";
+      showDraft(state.draft);
+      showConfirmed(state.confirmed);
+      showMessage(message, "");
+    } catch (error) {
+      showMessage(message, error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  generate.addEventListener("click", async () => {
+    if (busy || !categories) return;
+    setBusy(true);
+    showMessage(message, "正在整理工单…");
+    try {
+      const result = await request(`${route}/analyze`, "POST", {});
+      showDraft(result.draft);
+      showMessage(message, "草稿已生成，请核对后保存。");
+    } catch (error) {
+      showMessage(message, error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  review.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || !draft) return;
+    const analysis = {
+      category: category.value,
+      summary: summary.value,
+      missing_info: missingInfo.value.split("\n").map(line => line.trim()).filter(Boolean),
+    };
+    setBusy(true);
+    showMessage(message, "正在保存已确认的分析…");
+    try {
+      const result = await request(`${route}/analysis`, "PUT", { draft_id: draft.draft_id, analysis });
+      showDraft(null);
+      showConfirmed(result.confirmed);
+      showMessage(message, "已保存到工单。");
+    } catch (error) {
+      showMessage(message, error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+}
+
 function renderTicket(ticket) {
   const item = template.content.firstElementChild.cloneNode(true);
   item.querySelector(".ticket-id").textContent = `#${ticket.id}`;
@@ -99,6 +208,7 @@ function renderTicket(ticket) {
     }
   });
   attachRecommendation(item, ticket.id);
+  attachAnalysis(item, ticket.id);
   return item;
 }
 

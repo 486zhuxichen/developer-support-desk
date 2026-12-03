@@ -92,6 +92,44 @@
           </div>
         </div>
       </details>
+      <details class="ticket-analysis">
+        <summary>AI 辅助分析</summary>
+        <div class="analysis-body">
+          <p class="analysis-mode message"></p>
+          <div class="analysis-actions">
+            <button class="secondary analysis-generate" type="button" disabled>生成分析草稿</button>
+          </div>
+          <p class="analysis-message message" role="status"></p>
+
+          <form class="analysis-review" hidden>
+            <fieldset>
+              <legend>核对分析草稿</legend>
+              <p class="analysis-source message"></p>
+              <label>分类<select name="category" required></select></label>
+              <label>故障摘要<textarea name="summary" rows="3" maxlength="400" required></textarea></label>
+              <label>待补信息 <span>每行一项，最多 5 项</span>
+                <textarea name="missing_info" rows="3" maxlength="604"></textarea>
+              </label>
+              <div class="analysis-actions">
+                <button class="primary" type="submit">确认并保存</button>
+              </div>
+            </fieldset>
+          </form>
+
+          <section class="analysis-confirmed" aria-label="已确认的工单分析" hidden>
+            <h4>已确认的分析</h4>
+            <p class="analysis-source message"></p>
+            <dl>
+              <dt>分类</dt>
+              <dd class="confirmed-category"></dd>
+              <dt>故障摘要</dt>
+              <dd class="confirmed-summary"></dd>
+              <dt>待补信息</dt>
+              <dd><ul class="confirmed-questions"></ul></dd>
+            </dl>
+          </section>
+        </div>
+      </details>
     </li>
   </template>
 </body>
