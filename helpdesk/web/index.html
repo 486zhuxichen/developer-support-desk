@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>技术支持工单台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame topbar-content">
+      <a class="brand" href="/">开发者支持</a>
+      <nav aria-label="服务检查">
+        <a href="/healthz" target="_blank" rel="noopener">进程健康 ↗</a>
+        <a href="/readyz" target="_blank" rel="noopener">数据库就绪 ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="frame">
+    <div class="intro">
+      <h1>技术支持工单台</h1>
+      <p>记录故障现象和已尝试的操作，跟踪处理进度。</p>
+    </div>
+
+    <div class="workspace">
+      <section class="panel queue" aria-labelledby="queue-title">
+        <div class="section-header">
+          <h2 id="queue-title">工单队列</h2>
+          <button id="refresh" class="secondary" type="button">刷新</button>
+        </div>
+        <p id="queue-message" class="message" role="status">正在读取工单…</p>
+        <ul id="tickets" class="tickets"></ul>
+      </section>
+
+      <section class="panel compose" aria-labelledby="form-title">
+        <div class="section-header">
+          <h2 id="form-title">新建工单</h2>
+          <button id="fill-example" class="secondary" type="button">填入示例</button>
+        </div>
+        <form id="create-ticket">
+          <label for="title">标题</label>
+          <input id="title" name="title" maxlength="120" placeholder="例如：更新后终端无法启动" required>
+
+          <label for="description">故障现象</label>
+          <textarea id="description" name="description" maxlength="2000" rows="4" placeholder="发生了什么？出现了什么报错？" required></textarea>
+
+          <label for="attempts">已尝试的操作 <span>选填</span></label>
+          <textarea id="attempts" name="attempts" maxlength="1500" rows="3" placeholder="记录做过的检查和结果"></textarea>
+
+          <div class="form-actions">
+            <button id="submit-ticket" class="primary" type="submit">创建工单</button>
+            <a href="https://github.com/microsoft/vscode/issues/316884" target="_blank" rel="noopener">查看示例原帖 ↗</a>
+          </div>
+          <p id="form-message" class="message" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <template id="ticket-template">
+    <li class="ticket">
+      <div class="ticket-head">
+        <div>
+          <p class="ticket-id"></p>
+          <h3 class="ticket-title"></h3>
+        </div>
+        <select class="ticket-status" aria-label="工单状态">
+          <option value="open">待处理</option>
+          <option value="in_progress">处理中</option>
+          <option value="resolved">已解决</option>
+        </select>
+      </div>
+      <p class="description"></p>
+      <div class="attempts" hidden>
+        <h4>已尝试的操作</h4>
+        <p></p>
+      </div>
+      <p class="message ticket-message" role="status"></p>
+      <details class="ticket-recommendation">
+        <summary>查看排障建议</summary>
+        <div class="recommendation-body">
+          <p class="recommendation-attempted" hidden></p>
+          <p class="message recommendation-message" role="status"></p>
+          <div class="recommendation-step" hidden>
+            <h4></h4>
+            <p class="recommendation-reason"></p>
+            <p class="recommendation-instruction"></p>
+            <a target="_blank" rel="noopener">VS Code 官方文档 ↗</a>
+          </div>
+        </div>
+      </details>
+    </li>
+  </template>
+</body>
+</html>
